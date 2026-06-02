@@ -2227,6 +2227,7 @@
       "drop-file": "Dropped file",
       drop: "Dropped text",
       paste: "Pasted text",
+      "blog-import": "Blog import",
       restored: "Restored draft",
       queue: "Queued draft",
       typed: "Typed draft"
@@ -3161,12 +3162,12 @@
     const hasMarkdown = Boolean(blogImportState.markdown);
     setBooleanPropertyIfChanged(els.blogFetchButton, "disabled", busy || !hasUrl);
     setBooleanPropertyIfChanged(els.blogConvertButton, "disabled", busy || !hasHtml);
-    setBooleanPropertyIfChanged(els.blogWriteDraftButton, "disabled", true);
+    setBooleanPropertyIfChanged(els.blogWriteDraftButton, "disabled", busy || !hasMarkdown);
     setTextContentIfChanged(
       els.blogWriteHint,
       hasMarkdown
-        ? "Markdown preview is ready. Writing is wired in the next MVP step."
-        : "Convert a blog article first. Writing is wired in the next MVP step."
+        ? "Writes through the normal xPoster Markdown draft workflow. Review in X before publishing."
+        : "Convert a blog article first."
     );
   }
 
@@ -3222,7 +3223,9 @@
     const imageCount = Number(stats.images || result?.images?.length || 0);
     const tableCount = Number(stats.tables || result?.tables?.length || 0);
     const chars = Number(stats.characters || result?.markdown?.length || 0);
-    return `${title} • ${formatCompactUnit(imageCount, "image", "images", "张图片")} • ${formatCompactUnit(tableCount, "table", "tables", "个表格")} • ${formatCompactCount(chars)} chars`;
+    const imageLabel = `${formatCompactCount(imageCount)} ${imageCount === 1 ? "image" : "images"}`;
+    const tableLabel = `${formatCompactCount(tableCount)} ${tableCount === 1 ? "table" : "tables"}`;
+    return `${title} - ${imageLabel} - ${tableLabel} - ${formatCompactCount(chars)} chars`;
   }
 
   function blogUrlOrigin(url) {
@@ -3358,6 +3361,58 @@
       blogImportState.converting = false;
       syncBlogImportControls();
     }
+  }
+
+  function blogMarkdownDraftText() {
+    return String(blogImportState.markdown || els.blogMarkdownPreview?.value || "").trim();
+  }
+
+  function blogDraftFileName() {
+    const title = String(blogImportState.result?.title || "");
+    const url = blogImportState.finalUrl || blogImportState.requestedUrl || blogUrlInputValue();
+    const fallback = (() => {
+      try {
+        const parsed = new URL(url);
+        return parsed.pathname.split("/").filter(Boolean).pop() || parsed.hostname || "blog-import";
+      } catch {
+        return "blog-import";
+      }
+    })();
+    const base = (title || fallback || "blog-import")
+      .normalize("NFKD")
+      .replace(/[^\w.-]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 72) || "blog-import";
+    return `${base}.md`;
+  }
+
+  function loadBlogMarkdownIntoPendingDraft({ focusDraft = true } = {}) {
+    const markdown = blogMarkdownDraftText();
+    if (!markdown) {
+      setBlogImportStatus("No Markdown preview", "Fetch and convert a blog article before writing.", "warn");
+      syncBlogImportControls();
+      return false;
+    }
+    setSingleDraftMarkdown(markdown, {
+      source: "blog-import",
+      fileName: blogDraftFileName(),
+      statusTitle: "Blog draft loaded",
+      logMessage: "Blog Markdown loaded into Pending draft.",
+      remember: true
+    });
+    if (focusDraft) showWorkspacePanel("draft");
+    return true;
+  }
+
+  async function writeBlogMarkdownToXDraft() {
+    if (!loadBlogMarkdownIntoPendingDraft({ focusDraft: false })) return null;
+    setBlogImportStatus(
+      "Writing with xPoster",
+      "Using the normal Markdown workflow. xPoster will write a draft only; Publish stays manual.",
+      "ready"
+    );
+    showWorkspacePanel("draft");
+    return runImportButtonAction();
   }
 
   function originalImporterResidueStatus() {
@@ -8441,6 +8496,7 @@
   els.blogUrlInput?.addEventListener("input", handleBlogUrlInputChanged);
   els.blogFetchButton?.addEventListener("click", fetchBlogArticle);
   els.blogConvertButton?.addEventListener("click", convertFetchedBlogToPreview);
+  els.blogWriteDraftButton?.addEventListener("click", writeBlogMarkdownToXDraft);
   els.blogSelectorInput?.addEventListener("input", handleBlogImportOptionChanged);
   els.blogFirstImageCoverOption?.addEventListener("change", handleBlogImportOptionChanged);
   els.blogSourceLinkOption?.addEventListener("change", handleBlogImportOptionChanged);
