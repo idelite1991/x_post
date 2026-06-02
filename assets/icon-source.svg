@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="xPoster app icon">
+  <defs>
+    <linearGradient id="xposter-accent" x1="80" y1="86" x2="112" y2="112" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1D9BF0"/>
+      <stop offset=".58" stop-color="#35D0A2"/>
+      <stop offset="1" stop-color="#FFD166"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="0" y="0" width="128" height="128" rx="30" fill="#0F1419"/>
+  <rect x="9" y="9" width="110" height="110" rx="24" fill="none" stroke="#FFFFFF" stroke-opacity=".10" stroke-width="2"/>
+
+  <path d="M27 29h19l57 70H84z" fill="#F7F9F9"/>
+  <path d="M84 29h18L45 99H27z" fill="#F7F9F9"/>
+  <path d="M33 29h9l56 70h-9z" fill="#0F1419" fill-opacity=".18"/>
+  <path d="M102 82v17H85z" fill="#0F1419" fill-opacity=".20"/>
+
+  <path d="M84 91h38v13H84z" fill="url(#xposter-accent)"/>
+  <path d="M109 78h13v38h-13z" fill="url(#xposter-accent)"/>
+</svg>
