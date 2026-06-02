@@ -4,6 +4,7 @@
   const STORAGE_LANGUAGE = "xposter_language";
   const STORAGE_THEME = "xposter_theme";
   const STORAGE_IMPORT_OPTIONS = "xposter_import_options";
+  const STORAGE_BLOG_IMPORT_OPTIONS = "xposter_blog_import_options";
   const STORAGE_ARTICLE_EXPORT_SETTINGS = "xposter_article_export_settings";
   const STORAGE_SUCCESS_FEEDBACK = "xposter_success_feedback";
   const STORAGE_RECORD_HISTORY = "xposter_publish_record_history";
@@ -50,6 +51,7 @@
     STORAGE_LANGUAGE,
     STORAGE_THEME,
     STORAGE_IMPORT_OPTIONS,
+    STORAGE_BLOG_IMPORT_OPTIONS,
     STORAGE_ARTICLE_EXPORT_SETTINGS,
     STORAGE_SUCCESS_FEEDBACK,
     STORAGE_RECORD_HISTORY,
@@ -85,6 +87,7 @@
       STORAGE_THEME,
       STORAGE_LANGUAGE,
       STORAGE_IMPORT_OPTIONS,
+      STORAGE_BLOG_IMPORT_OPTIONS,
       STORAGE_ARTICLE_EXPORT_SETTINGS,
       STORAGE_SUCCESS_FEEDBACK,
       STORAGE_LIVE_RESULT,

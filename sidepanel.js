@@ -13,6 +13,7 @@
     STORAGE_LANGUAGE,
     STORAGE_THEME,
     STORAGE_IMPORT_OPTIONS,
+    STORAGE_BLOG_IMPORT_OPTIONS,
     STORAGE_ARTICLE_EXPORT_SETTINGS,
     STORAGE_SUCCESS_FEEDBACK,
     STORAGE_RECORD_HISTORY,
@@ -132,6 +133,12 @@
   let importCancelRequested = false;
   let uploadRetryRequested = false;
   let importOptions = { setTitle: true, setCover: true };
+  let blogImportOptions = {
+    articleSelector: "",
+    useFirstImageAsCover: true,
+    appendSourceLink: false,
+    removeBoilerplate: true
+  };
   let blogImportState = {
     requestedUrl: "",
     finalUrl: "",
@@ -873,6 +880,43 @@
       return;
     }
     applyImportOptions(importOptions);
+  }
+
+  function normalizeBlogImportUiOptions(options = {}) {
+    return {
+      articleSelector: String(options.articleSelector || options.selector || "").trim(),
+      useFirstImageAsCover: options.useFirstImageAsCover !== false,
+      appendSourceLink: options.appendSourceLink === true,
+      removeBoilerplate: options.removeBoilerplate !== false
+    };
+  }
+
+  function syncBlogImportOptionControls() {
+    setPropertyValueIfChanged(els.blogSelectorInput, "value", blogImportOptions.articleSelector || "");
+    setBooleanPropertyIfChanged(els.blogFirstImageCoverOption, "checked", blogImportOptions.useFirstImageAsCover !== false);
+    setBooleanPropertyIfChanged(els.blogSourceLinkOption, "checked", blogImportOptions.appendSourceLink === true);
+    setBooleanPropertyIfChanged(els.blogRemoveBoilerplateOption, "checked", blogImportOptions.removeBoilerplate !== false);
+  }
+
+  function blogImportUiOptionsFromControls() {
+    return normalizeBlogImportUiOptions({
+      articleSelector: els.blogSelectorInput?.value || "",
+      useFirstImageAsCover: els.blogFirstImageCoverOption?.checked !== false,
+      appendSourceLink: els.blogSourceLinkOption?.checked === true,
+      removeBoilerplate: els.blogRemoveBoilerplateOption?.checked !== false
+    });
+  }
+
+  function applyBlogImportOptions(options = blogImportOptions) {
+    blogImportOptions = normalizeBlogImportUiOptions(options);
+    syncBlogImportOptionControls();
+  }
+
+  async function setBlogImportOptions(nextOptions, { persist = true } = {}) {
+    applyBlogImportOptions(nextOptions);
+    if (persist && hasChromeApi()) {
+      await chrome.storage.local.set({ [STORAGE_BLOG_IMPORT_OPTIONS]: normalizeBlogImportUiOptions(blogImportOptions) });
+    }
   }
 
   function normalizeArticleExportOptions(options = {}) {
@@ -3142,12 +3186,10 @@
   }
 
   function blogImportOptionsPayload() {
+    const options = blogImportUiOptionsFromControls();
     return {
       url: blogImportState.finalUrl || blogImportState.requestedUrl || blogUrlInputValue(),
-      articleSelector: els.blogSelectorInput?.value || "",
-      useFirstImageAsCover: els.blogFirstImageCoverOption?.checked !== false,
-      appendSourceLink: els.blogSourceLinkOption?.checked === true,
-      removeBoilerplate: els.blogRemoveBoilerplateOption?.checked !== false
+      ...options
     };
   }
 
@@ -3209,6 +3251,7 @@
   }
 
   function handleBlogImportOptionChanged() {
+    void setBlogImportOptions(blogImportUiOptionsFromControls()).catch(() => {});
     if (!blogImportState.html) {
       syncBlogImportControls();
       return;
@@ -5810,6 +5853,7 @@
     restoreVaultState();
     updateLiveProgress();
     syncDraftSurface({ syntax: "none" });
+    syncBlogImportOptionControls();
     syncBlogImportControls();
     updateWriteButton();
     showWorkspacePanel("draft");
@@ -5819,6 +5863,7 @@
     if (!hasChromeApi()) {
       applyTheme(currentThemeMode);
       applyImportOptions(importOptions, { refresh: false });
+      applyBlogImportOptions(blogImportOptions);
       applyArticleExportOptions(articleExportOptions);
       applySuccessFeedbackOptions(successFeedbackOptions);
       await restoreLanguage();
@@ -5829,6 +5874,7 @@
     await restoreTargetTab(stored);
     applyTheme(stored[STORAGE_THEME] || currentThemeMode);
     applyImportOptions(stored[STORAGE_IMPORT_OPTIONS] || importOptions, { refresh: false });
+    applyBlogImportOptions(stored[STORAGE_BLOG_IMPORT_OPTIONS] || blogImportOptions);
     applyArticleExportOptions(stored[STORAGE_ARTICLE_EXPORT_SETTINGS] || articleExportOptions);
     applySuccessFeedbackOptions(stored[STORAGE_SUCCESS_FEEDBACK] || successFeedbackOptions);
     applyStartupDraftState(stored);
