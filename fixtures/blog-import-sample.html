@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta property="og:title" content="Blog Import Fixture">
+    <title>Blog Import Fixture | redman.blog</title>
+  </head>
+  <body>
+    <nav>Navigation should not be imported.</nav>
+    <main>
+      <article class="post-content">
+        <h1>Blog Import Fixture</h1>
+        <p>
+          This paragraph has <strong>important text</strong>, <em>emphasis</em>,
+          and a <a href="/reference">reference link</a>.
+        </p>
+        <img src="/images/cover.png" alt="Cover image">
+        <h2>Checklist</h2>
+        <ul>
+          <li>Keep headings</li>
+          <li>Keep lists</li>
+        </ul>
+        <blockquote>
+          <p>A quoted note from the article.</p>
+        </blockquote>
+        <table>
+          <thead>
+            <tr>
+              <th>Metric</th>
+              <th>Value</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Images</td>
+              <td>2</td>
+            </tr>
+            <tr>
+              <td>Tables</td>
+              <td>1</td>
+            </tr>
+          </tbody>
+        </table>
+        <p>Second image stays in order.</p>
+        <img data-src="/images/body.png" alt="Body image">
+        <pre><code class="language-js">console.log("blog import");</code></pre>
+        <hr>
+        <iframe src="https://platform.twitter.com/embed/Tweet.html?id=1234567890123456789"></iframe>
+        <section class="related-posts">
+          <p>Related posts should not be imported.</p>
+        </section>
+      </article>
+    </main>
+    <footer>Footer should not be imported.</footer>
+  </body>
+</html>

@@ -54,6 +54,7 @@ const requiredFiles = [
   "src/sidepanel-messages.js",
   "src/sidepanel-patterns.js",
   "fixtures/live-x-smoke.md",
+  "fixtures/blog-import-sample.html",
   "README.zh-CN.md",
   "docs/usage.md",
   "docs/usage.zh-CN.md",
@@ -83,12 +84,20 @@ for (const resourceGroup of manifest.web_accessible_resources || []) {
 }
 
 const shared = require(path.join(root, "src/shared.js"));
+const blogImport = require(path.join(root, "src/blog-import.js"));
 const localImageCandidatePaths = (source, rootNames) =>
   shared.localImagePathCandidates(source, rootNames).map((candidate) => candidate.join("/"));
 const fixture = readText("fixtures/live-x-smoke.md");
 const parsed = shared.parseMarkdown(fixture);
 const counts = shared.segmentCounts(parsed.segments);
 const plan = shared.buildPastePlan(parsed.segments);
+const blogHtmlFixture = readText("fixtures/blog-import-sample.html");
+const blogImportResult = blogImport.convertBlogHtmlToMarkdown(blogHtmlFixture, {
+  url: "https://redman.blog/posts/blog-import-fixture",
+  appendSourceLink: true
+});
+const blogImportParsed = shared.parseMarkdown(blogImportResult.markdown);
+const blogImportCounts = shared.segmentCounts(blogImportParsed.segments);
 const remoteImageDraft = "Before\n\n![remote cover](https://images.example.test/path/cover.png)\n\nAfter";
 const remoteImageParsed = shared.parseMarkdown(remoteImageDraft);
 const failedRemoteImageMap = new Map(
@@ -664,6 +673,33 @@ assert.ok(counts.table >= 1, "fixture should include a table");
 assert.ok(counts.tweet >= 1, "fixture should include a tweet");
 assert.ok(counts.code >= 1, "fixture should include a code block");
 assert.ok(counts.divider >= 1, "fixture should include a divider");
+assert.equal(blogImportResult.ok, true, "blog HTML fixture should convert to Markdown");
+assert.equal(blogImportResult.title, "Blog Import Fixture", "blog converter should extract the article title");
+assert.ok(
+  blogImportResult.markdown.includes("This paragraph has **important text**, *emphasis*"),
+  "blog converter should preserve paragraph inline formatting"
+);
+assert.ok(
+  blogImportResult.markdown.includes("[reference link](https://redman.blog/reference)"),
+  "blog converter should rewrite relative links as absolute Markdown links"
+);
+assert.ok(
+  blogImportResult.images.some((image) => image.url === "https://redman.blog/images/cover.png") &&
+    blogImportResult.images.some((image) => image.url === "https://redman.blog/images/body.png"),
+  "blog converter should collect absolute image URLs in source order"
+);
+assert.equal(blogImportParsed.cover, "https://redman.blog/images/cover.png", "blog first image should become the cover candidate");
+assert.equal(blogImportCounts.image, 2, "blog Markdown should expose image blocks to the existing parser");
+assert.ok(
+  blogImportResult.markdown.includes("| Metric | Value |\n| --- | --- |\n| Images | 2 |"),
+  "blog converter should turn HTML tables into Markdown tables"
+);
+assert.equal(blogImportCounts.table, 1, "blog Markdown table should enter the existing table parser");
+assert.equal(blogImportCounts.tweet, 1, "blog iframe tweet should become an X status URL segment");
+assert.ok(
+  blogImportResult.markdown.includes("Original: [Blog Import Fixture](https://redman.blog/posts/blog-import-fixture)"),
+  "blog converter should optionally keep the original source link"
+);
 assert.ok(plan.html.includes("__XPOSTER_"), "paste plan should include replacement markers");
 assert.ok(
   remoteFallbackPlan.plain.includes("![remote cover](https://images.example.test/path/cover.png)"),
