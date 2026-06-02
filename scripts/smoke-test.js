@@ -47,6 +47,7 @@ const requiredFiles = [
   "src/content.js",
   "src/main-world.js",
   "src/shared.js",
+  "src/blog-import.js",
   "src/sidepanel-config.js",
   "src/sidepanel-elements.js",
   "src/sidepanel-editor.js",

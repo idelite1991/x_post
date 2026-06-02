@@ -1,5 +1,7 @@
 const REMOTE_IMAGE_TIMEOUT_MS = 10000;
+const BLOG_HTML_TIMEOUT_MS = 15000;
 const MAX_IMAGE_BYTES = 16 * 1024 * 1024;
+const MAX_BLOG_HTML_BYTES = 5 * 1024 * 1024;
 const REMOTE_IMAGE_RETRY_DELAYS_MS = [0, 700, 1800];
 const REMOTE_IMAGE_CACHE_TTL_MS = 5 * 60 * 1000;
 const MAX_REMOTE_IMAGE_CACHE_BYTES = 32 * 1024 * 1024;
@@ -31,6 +33,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message?.type === "xposter:probe-image") {
     probeImage(message.url)
+      .then(sendResponse)
+      .catch((error) => sendResponse({ ok: false, error: error?.message || String(error) }));
+    return true;
+  }
+
+  if (message?.type === "xposter:fetch-blog-html") {
+    fetchBlogHtml(message.url)
       .then(sendResponse)
       .catch((error) => sendResponse({ ok: false, error: error?.message || String(error) }));
     return true;
@@ -165,6 +174,93 @@ async function probeImage(url) {
     repairedSignedUrl: payload.repairedSignedUrl,
     cacheHit: payload.cacheHit
   };
+}
+
+async function fetchBlogHtml(url) {
+  const valid = validateBlogUrl(url);
+  if (!valid.ok) return valid;
+  return readRemoteBlogHtml(valid.url.href);
+}
+
+function validateBlogUrl(value) {
+  if (!value || typeof value !== "string") return { ok: false, error: "Invalid blog URL" };
+  let url = null;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    return { ok: false, error: "Invalid blog URL" };
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") {
+    return { ok: false, error: "Unsupported blog URL scheme" };
+  }
+  if (isPrivateImageHost(url.hostname)) {
+    return {
+      ok: false,
+      origin: url.origin,
+      error: "Private network blog URLs are not fetched by xPoster. Use a public article URL."
+    };
+  }
+  return { ok: true, url };
+}
+
+async function readRemoteBlogHtml(url) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), BLOG_HTML_TIMEOUT_MS);
+  try {
+    const response = await fetch(url, {
+      signal: controller.signal,
+      redirect: "follow",
+      credentials: "omit"
+    });
+    if (!response.ok) {
+      return { ok: false, status: response.status, error: `Blog HTML fetch failed with HTTP ${response.status}` };
+    }
+    const finalUrl = response.url || url;
+    try {
+      if (isPrivateImageHost(new URL(finalUrl).hostname)) {
+        return { ok: false, error: "Blog redirect points to a private network address" };
+      }
+    } catch {}
+    const contentType = response.headers.get("content-type") || "";
+    if (contentType && !isSupportedBlogHtmlContentType(contentType)) {
+      return { ok: false, error: `Blog URL did not return HTML (${contentType})` };
+    }
+    const contentLength = Number(response.headers.get("content-length") || 0);
+    if (contentLength > MAX_BLOG_HTML_BYTES) {
+      return { ok: false, error: `Blog HTML is too large (${contentLength} bytes)` };
+    }
+    const buffer = await response.arrayBuffer();
+    if (buffer.byteLength > MAX_BLOG_HTML_BYTES) {
+      return { ok: false, error: `Blog HTML is too large (${buffer.byteLength} bytes)` };
+    }
+    return {
+      ok: true,
+      url: finalUrl,
+      contentType,
+      bytes: buffer.byteLength,
+      html: decodeBlogHtml(buffer, contentType)
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error?.name === "AbortError" ? "Blog HTML fetch timed out" : error?.message || String(error)
+    };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function isSupportedBlogHtmlContentType(contentType) {
+  return /(?:^|;|\s)(text\/html|application\/xhtml\+xml|text\/plain)(?:;|$)/i.test(String(contentType || ""));
+}
+
+function decodeBlogHtml(buffer, contentType = "") {
+  const charset = String(contentType || "").match(/charset=([^;]+)/i)?.[1]?.trim().replace(/^["']|["']$/g, "");
+  try {
+    return new TextDecoder(charset || "utf-8", { fatal: false }).decode(buffer);
+  } catch {
+    return new TextDecoder("utf-8", { fatal: false }).decode(buffer);
+  }
 }
 
 function validateImageUrl(value) {

@@ -1,6 +1,7 @@
 (() => {
   const shared = window.xPosterShared;
   const i18n = window.xPosterI18n;
+  const blogImport = window.xPosterBlogImport;
   const sidepanelConfig = window.xPosterSidepanelConfig;
   const sidepanelElements = window.xPosterSidepanelElements;
   const sidepanelEditor = window.xPosterSidepanelEditor;
@@ -131,6 +132,15 @@
   let importCancelRequested = false;
   let uploadRetryRequested = false;
   let importOptions = { setTitle: true, setCover: true };
+  let blogImportState = {
+    requestedUrl: "",
+    finalUrl: "",
+    html: "",
+    markdown: "",
+    result: null,
+    fetching: false,
+    converting: false
+  };
   let successFeedbackOptions = { confetti: true, sound: true, soundStyle: "soft" };
   let articleExportOptions = { enabled: true, mode: "copy" };
   let successAudioContext = null;
@@ -3130,6 +3140,226 @@
     return requestRemoteImageAccessForOrigins(remoteImageOrigins(parsed), parsed);
   }
 
+  function blogImportOptionsPayload() {
+    return {
+      url: blogImportState.finalUrl || blogImportState.requestedUrl || blogUrlInputValue(),
+      articleSelector: els.blogSelectorInput?.value || "",
+      useFirstImageAsCover: els.blogFirstImageCoverOption?.checked !== false,
+      appendSourceLink: els.blogSourceLinkOption?.checked === true,
+      removeBoilerplate: els.blogRemoveBoilerplateOption?.checked !== false
+    };
+  }
+
+  function blogUrlInputValue() {
+    return String(els.blogUrlInput?.value || "").trim();
+  }
+
+  function syncBlogImportControls() {
+    const busy = blogImportState.fetching || blogImportState.converting;
+    const hasUrl = Boolean(blogUrlInputValue());
+    const hasHtml = Boolean(blogImportState.html);
+    const hasMarkdown = Boolean(blogImportState.markdown);
+    setBooleanPropertyIfChanged(els.blogFetchButton, "disabled", busy || !hasUrl);
+    setBooleanPropertyIfChanged(els.blogConvertButton, "disabled", busy || !hasHtml);
+    setBooleanPropertyIfChanged(els.blogWriteDraftButton, "disabled", true);
+    setTextContentIfChanged(
+      els.blogWriteHint,
+      hasMarkdown
+        ? "Markdown preview is ready. Writing is wired in the next MVP step."
+        : "Convert a blog article first. Writing is wired in the next MVP step."
+    );
+  }
+
+  function setBlogImportStatus(title, detail, tone = "idle") {
+    if (!els.blogImportStatus) return;
+    setDatasetValueIfChanged(els.blogImportStatus, "tone", tone);
+    setTextContentIfChanged(els.blogImportStatus.querySelector("strong"), title);
+    setTextContentIfChanged(els.blogImportStatus.querySelector("span"), detail);
+  }
+
+  function renderBlogWarnings(warnings = []) {
+    const items = (warnings || []).filter(Boolean);
+    setBooleanPropertyIfChanged(els.blogWarningsPanel, "hidden", !items.length);
+    if (!items.length) {
+      setSourceHtmlIfChanged(els.blogWarningsList, "");
+      return;
+    }
+    const html = items.map((item) => `<li>${shared.escapeHtml(item)}</li>`).join("");
+    setSourceHtmlIfChanged(els.blogWarningsList, html);
+  }
+
+  function resetBlogMarkdownPreview({ clearHtml = false } = {}) {
+    if (clearHtml) {
+      blogImportState.html = "";
+      blogImportState.finalUrl = "";
+    }
+    blogImportState.markdown = "";
+    blogImportState.result = null;
+    setPropertyValueIfChanged(els.blogMarkdownPreview, "value", "");
+    setTextContentIfChanged(els.blogPreviewMeta, "No converted draft yet.");
+    renderBlogWarnings([]);
+    syncBlogImportControls();
+  }
+
+  function handleBlogUrlInputChanged() {
+    blogImportState.requestedUrl = blogUrlInputValue();
+    resetBlogMarkdownPreview({ clearHtml: true });
+    setBlogImportStatus("Ready", "Enter a blog URL to begin.", "idle");
+  }
+
+  function handleBlogImportOptionChanged() {
+    if (!blogImportState.html) {
+      syncBlogImportControls();
+      return;
+    }
+    resetBlogMarkdownPreview({ clearHtml: false });
+    setBlogImportStatus("Options changed", "Convert again to refresh the Markdown preview.", "warn");
+  }
+
+  function blogImportSummary(result) {
+    const stats = result?.stats || {};
+    const title = result?.title || "Untitled";
+    const imageCount = Number(stats.images || result?.images?.length || 0);
+    const tableCount = Number(stats.tables || result?.tables?.length || 0);
+    const chars = Number(stats.characters || result?.markdown?.length || 0);
+    return `${title} • ${formatCompactUnit(imageCount, "image", "images", "张图片")} • ${formatCompactUnit(tableCount, "table", "tables", "个表格")} • ${formatCompactCount(chars)} chars`;
+  }
+
+  function blogUrlOrigin(url) {
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+      return parsed.origin;
+    } catch {
+      return "";
+    }
+  }
+
+  function normalizeBlogUrl(value) {
+    try {
+      const parsed = new URL(String(value || "").trim());
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+      return parsed.href;
+    } catch {
+      return null;
+    }
+  }
+
+  async function requestBlogImportAccess(url) {
+    const origin = blogUrlOrigin(url);
+    const permission = remoteImagePermissionPattern(origin);
+    if (!origin || !permission) return { ok: false, error: "Enter a valid http(s) blog article URL." };
+    if (!hasChromeApi() || !chrome.permissions?.request || !chrome.permissions?.contains) {
+      return { ok: false, error: "Blog fetch permissions are not available in this context." };
+    }
+    try {
+      if (await chrome.permissions.contains({ origins: [permission] })) {
+        return { ok: true, origin, permission, granted: true };
+      }
+      const granted = await chrome.permissions.request({ origins: [permission] });
+      return granted
+        ? { ok: true, origin, permission, granted }
+        : { ok: false, origin, permission, granted, error: `Permission for ${origin} was not granted.` };
+    } catch (error) {
+      return { ok: false, origin, permission, error: error?.message || String(error) };
+    }
+  }
+
+  async function fetchBlogArticle() {
+    const url = normalizeBlogUrl(blogUrlInputValue());
+    if (!url) {
+      resetBlogMarkdownPreview({ clearHtml: true });
+      setBlogImportStatus("Invalid URL", "Enter a full http(s) blog article URL.", "error");
+      return;
+    }
+    if (!hasChromeApi() || !chrome.runtime?.sendMessage) {
+      setBlogImportStatus("Extension context unavailable", "Reload xPoster and try again.", "error");
+      return;
+    }
+    blogImportState = {
+      ...blogImportState,
+      requestedUrl: url,
+      finalUrl: "",
+      html: "",
+      markdown: "",
+      result: null,
+      fetching: true,
+      converting: false
+    };
+    resetBlogMarkdownPreview({ clearHtml: false });
+    syncBlogImportControls();
+    setBlogImportStatus("Requesting access", `Chrome will ask for access to ${blogUrlOrigin(url)}.`, "ready");
+    try {
+      const access = await requestBlogImportAccess(url);
+      if (!access.ok) {
+        setBlogImportStatus("Permission needed", access.error || "Grant blog access and try again.", "error");
+        return;
+      }
+      setBlogImportStatus("Fetching article", "Downloading the blog HTML in the background service worker.", "ready");
+      const response = await chrome.runtime.sendMessage({ type: "xposter:fetch-blog-html", url });
+      if (!response?.ok) {
+        setBlogImportStatus("Fetch failed", response?.error || "Could not download the blog HTML.", "error");
+        return;
+      }
+      blogImportState.html = String(response.html || "");
+      blogImportState.finalUrl = response.url || url;
+      const kb = Math.max(1, Math.round(blogImportState.html.length / 1024));
+      setBlogImportStatus("Article fetched", `Fetched ${kb} KB of HTML. Convert it to preview the Markdown draft.`, "done");
+      log(`Blog article fetched from ${blogUrlOrigin(blogImportState.finalUrl || url)}.`);
+    } catch (error) {
+      setBlogImportStatus("Fetch failed", error?.message || String(error), "error");
+    } finally {
+      blogImportState.fetching = false;
+      syncBlogImportControls();
+    }
+  }
+
+  function convertFetchedBlogToPreview() {
+    if (!blogImport?.convertBlogHtmlToMarkdown) {
+      setBlogImportStatus("Converter unavailable", "Reload xPoster and try again.", "error");
+      return;
+    }
+    if (!blogImportState.html) {
+      setBlogImportStatus("No HTML yet", "Fetch a blog article before converting.", "warn");
+      syncBlogImportControls();
+      return;
+    }
+    blogImportState.converting = true;
+    syncBlogImportControls();
+    setBlogImportStatus("Converting article", "Extracting the article body and turning HTML into Markdown.", "ready");
+    try {
+      const result = blogImport.convertBlogHtmlToMarkdown(blogImportState.html, blogImportOptionsPayload());
+      if (!result?.ok) {
+        blogImportState.markdown = "";
+        blogImportState.result = result || null;
+        setPropertyValueIfChanged(els.blogMarkdownPreview, "value", "");
+        setTextContentIfChanged(els.blogPreviewMeta, "Conversion failed.");
+        renderBlogWarnings(result?.warnings || []);
+        setBlogImportStatus("Conversion failed", result?.error || "Could not convert this HTML.", "error");
+        return;
+      }
+      blogImportState.markdown = result.markdown || "";
+      blogImportState.result = result;
+      setPropertyValueIfChanged(els.blogMarkdownPreview, "value", blogImportState.markdown);
+      setTextContentIfChanged(els.blogPreviewMeta, blogImportSummary(result));
+      renderBlogWarnings(result.warnings || []);
+      const tone = result.warnings?.length ? "warn" : "done";
+      setBlogImportStatus(
+        "Markdown preview ready",
+        result.rootSelector
+          ? `Converted from ${result.rootSelector}. Review the Markdown before writing.`
+          : "Review the Markdown before writing.",
+        tone
+      );
+      log("Blog article converted to Markdown preview.");
+    } catch (error) {
+      setBlogImportStatus("Conversion failed", error?.message || String(error), "error");
+    } finally {
+      blogImportState.converting = false;
+      syncBlogImportControls();
+    }
+  }
+
   function originalImporterResidueStatus() {
     const candidates = [
       latestPageStatus?.originalImporterResidue,
@@ -5525,6 +5755,7 @@
     restoreVaultState();
     updateLiveProgress();
     syncDraftSurface({ syntax: "none" });
+    syncBlogImportControls();
     updateWriteButton();
     showWorkspacePanel("draft");
   }
@@ -8207,6 +8438,13 @@
   });
   els.runPreflight.addEventListener("click", runPreflight);
   els.loadFile.addEventListener("click", loadFile);
+  els.blogUrlInput?.addEventListener("input", handleBlogUrlInputChanged);
+  els.blogFetchButton?.addEventListener("click", fetchBlogArticle);
+  els.blogConvertButton?.addEventListener("click", convertFetchedBlogToPreview);
+  els.blogSelectorInput?.addEventListener("input", handleBlogImportOptionChanged);
+  els.blogFirstImageCoverOption?.addEventListener("change", handleBlogImportOptionChanged);
+  els.blogSourceLinkOption?.addEventListener("change", handleBlogImportOptionChanged);
+  els.blogRemoveBoilerplateOption?.addEventListener("change", handleBlogImportOptionChanged);
   els.draftDropDismiss?.addEventListener("click", dismissDraftDropStatus);
   els.draftDropAction?.addEventListener("click", async () => {
     const action = els.draftDropAction?.dataset.draftDropAction || "";

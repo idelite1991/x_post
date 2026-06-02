@@ -7,6 +7,7 @@
     <link rel="stylesheet" href="sidepanel.css" />
     <script src="src/i18n.js" defer></script>
     <script src="src/shared.js" defer></script>
+    <script src="src/blog-import.js" defer></script>
     <script src="src/sidepanel-config.js" defer></script>
     <script src="src/sidepanel-elements.js" defer></script>
     <script src="src/sidepanel-editor.js" defer></script>
@@ -32,6 +33,7 @@
 
       <nav class="tabs" aria-label="Workspace sections">
         <button class="tab active" type="button" data-tab="draft" data-i18n="Pending">Pending</button>
+        <button class="tab" type="button" data-tab="blog">Blog Import</button>
         <button class="tab" type="button" data-tab="records" data-i18n="Records">Records</button>
         <button class="tab" type="button" data-tab="settings" data-i18n="Settings">Settings</button>
       </nav>
@@ -126,6 +128,69 @@
             <span class="progress-meter" aria-label="Writing progress meter"><span id="liveProgressBar"></span></span>
           </section>
         </section>
+      </section>
+
+      <section class="blog-import panel" id="blogImportPanel" data-panel="blog" aria-label="Blog Import">
+        <div class="section-head blog-import-head">
+          <div>
+            <h2>Blog Import</h2>
+            <p id="blogImportMeta">Fetch a blog article, convert it to Markdown, then review the draft before writing.</p>
+          </div>
+        </div>
+
+        <div class="blog-import-controls">
+          <label class="blog-import-field" for="blogUrlInput">
+            <span>Blog article URL</span>
+            <input id="blogUrlInput" type="url" inputmode="url" autocomplete="url" placeholder="https://redman.blog/..." />
+          </label>
+          <div class="blog-import-actions">
+            <button class="secondary" id="blogFetchButton" type="button">Fetch article</button>
+            <button class="secondary" id="blogConvertButton" type="button" disabled>Convert to Markdown draft</button>
+          </div>
+        </div>
+
+        <details class="blog-import-options">
+          <summary>Options</summary>
+          <label class="blog-import-field" for="blogSelectorInput">
+            <span>Article CSS selector</span>
+            <input id="blogSelectorInput" type="text" placeholder="Optional, for example article or .post-content" />
+          </label>
+          <label class="blog-import-check">
+            <input id="blogFirstImageCoverOption" type="checkbox" checked />
+            <span>Use first image as cover candidate</span>
+          </label>
+          <label class="blog-import-check">
+            <input id="blogSourceLinkOption" type="checkbox" />
+            <span>Keep original article link</span>
+          </label>
+          <label class="blog-import-check">
+            <input id="blogRemoveBoilerplateOption" type="checkbox" checked />
+            <span>Remove table of contents, ads, related posts, comments, and share buttons</span>
+          </label>
+        </details>
+
+        <div class="blog-import-status" id="blogImportStatus" data-tone="idle" role="status" aria-live="polite">
+          <strong>Ready</strong>
+          <span>Enter a blog URL to begin.</span>
+        </div>
+
+        <div class="blog-import-preview">
+          <div class="blog-import-preview-head">
+            <strong>Markdown preview</strong>
+            <span id="blogPreviewMeta">No converted draft yet.</span>
+          </div>
+          <textarea id="blogMarkdownPreview" spellcheck="false" readonly placeholder="Converted Markdown will appear here."></textarea>
+        </div>
+
+        <div class="blog-import-warnings" id="blogWarningsPanel" hidden>
+          <strong>Warnings</strong>
+          <ol id="blogWarningsList"></ol>
+        </div>
+
+        <div class="blog-import-next">
+          <button class="primary" id="blogWriteDraftButton" type="button" disabled>Write to X draft</button>
+          <span id="blogWriteHint">Convert a blog article first. Writing is wired in the next MVP step.</span>
+        </div>
       </section>
 
       <section class="records panel" id="recordsPanel" data-panel="records" aria-label="Records">
