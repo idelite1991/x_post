@@ -193,6 +193,10 @@
 
   const hasChromeApi = () =>
     typeof chrome !== "undefined" && Boolean(chrome.storage?.local && chrome.tabs);
+  const hasRuntimeMessagingApi = () =>
+    typeof chrome !== "undefined" && Boolean(chrome.runtime?.sendMessage);
+  const hasPermissionRequestApi = () =>
+    typeof chrome !== "undefined" && Boolean(chrome.permissions?.request && chrome.permissions?.contains);
 
   const themeMediaQuery =
     typeof window !== "undefined" && typeof window.matchMedia === "function"
@@ -3295,7 +3299,7 @@
     const origin = blogUrlOrigin(url);
     const permission = remoteImagePermissionPattern(origin);
     if (!origin || !permission) return { ok: false, error: "Enter a valid http(s) blog article URL." };
-    if (!hasChromeApi() || !chrome.permissions?.request || !chrome.permissions?.contains) {
+    if (!hasPermissionRequestApi()) {
       return { ok: false, error: "Blog fetch permissions are not available in this context." };
     }
     try {
@@ -3318,8 +3322,8 @@
       setBlogImportStatus("Invalid URL", "Enter a full http(s) blog article URL.", "error");
       return;
     }
-    if (!hasChromeApi() || !chrome.runtime?.sendMessage) {
-      setBlogImportStatus("Extension context unavailable", "Reload xPoster and try again.", "error");
+    if (!hasRuntimeMessagingApi()) {
+      setBlogImportStatus("Extension context unavailable", "Open xPoster from the loaded extension, then try again.", "error");
       return;
     }
     blogImportState = {
