@@ -2984,8 +2984,10 @@ assert.ok(
     sidepanelText.includes('sendToTargetTab({ type: "xposter:diagnostics" }, { requireArticles: true })') &&
     sidepanelText.includes('type: "xposter:import-markdown"') &&
     sidepanelText.includes('chrome.tabs.update(tab.id, { active: true, url: "https://x.com/compose/articles" })') &&
-    sidepanelText.includes("await refreshPageState();\n      checks = buildPreflightChecks(preflightContext);") &&
-    sidepanelText.includes("const refreshedPageScriptCheck = checks.find((check) => check.id === \"page-script\");") &&
+    sidepanelText.includes("async function ensureFreshXArticlePageScript(preflightContext)") &&
+    sidepanelText.includes("await refreshActiveXTab();") &&
+    sidepanelText.includes("pageScriptCheck = pageScriptPreflightCheck(checks);") &&
+    sidepanelText.includes("await waitForArticlePageState();") &&
     !sidepanelText.includes("async function sendToActiveTab") &&
     !sidepanelText.includes("sendToActiveTab("),
   "side panel should remember the originating X tab, send commands to that target, and refresh stale old-importer state before blocking writes"

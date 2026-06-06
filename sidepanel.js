@@ -6248,6 +6248,41 @@
     setLocalizedTextIfChanged(els.vaultReady, vault);
   }
 
+  function pageScriptPreflightCheck(checks = []) {
+    return checks.find((check) => check.id === "page-script") || null;
+  }
+
+  async function waitForArticlePageState({ attempts = 10, firstDelay = 450, delayMs = 700 } = {}) {
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      await delay(attempt === 0 ? firstDelay : delayMs);
+      await refreshPageState();
+      if (latestPageStatus?.isArticleRoute) return true;
+    }
+    return false;
+  }
+
+  async function ensureFreshXArticlePageScript(preflightContext) {
+    let checks = buildPreflightChecks(preflightContext);
+    let pageScriptCheck = pageScriptPreflightCheck(checks);
+    if (pageScriptCheck?.tone !== "error") return { ok: true, checks };
+
+    log("Refreshing X Article tab so the latest xPoster page script can handle images.");
+    latestDiagnostics = null;
+    await refreshActiveXTab();
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      await delay(attempt < 2 ? 500 : 800);
+      await refreshPageState();
+      checks = buildPreflightChecks(preflightContext);
+      pageScriptCheck = pageScriptPreflightCheck(checks);
+      if (pageScriptCheck?.tone !== "error") return { ok: true, checks };
+    }
+    return {
+      ok: false,
+      reason: pageScriptCheck?.detail || "Refresh the X Article tab so the latest xPoster page script handles images.",
+      checks
+    };
+  }
+
   async function prepareSimpleWriteTarget(parsed, preflightContext = { parsed }) {
     const remoteImages = remoteHttpImageSegments(parsed);
     if (remoteImages.length) {
@@ -6257,21 +6292,27 @@
       syncRemoteImageAccessStatusFromDraft(parsed);
     }
     updatePreflight();
-    let checks = buildPreflightChecks(preflightContext);
-    const pageScriptCheck = checks.find((check) => check.id === "page-script");
-    if (pageScriptCheck?.tone === "error") {
-      await refreshPageState();
-      checks = buildPreflightChecks(preflightContext);
-      const refreshedPageScriptCheck = checks.find((check) => check.id === "page-script");
-      if (refreshedPageScriptCheck?.tone === "error") {
-        return { ok: false, reason: refreshedPageScriptCheck.detail, checks, targetContext: buildTargetContextEvidence() };
-      }
-    }
 
     const active = await targetTab();
     if (!isArticlesUrl(active?.url)) {
+      log("Opening X Articles before writing.");
       await openArticles();
+      await waitForArticlePageState();
+    } else {
+      await refreshPageState();
+      if (!latestPageStatus?.isArticleRoute) {
+        log("Refreshing X Article tab because the xPoster page script did not respond.");
+        latestDiagnostics = null;
+        await refreshActiveXTab();
+        await waitForArticlePageState();
+      }
     }
+
+    let freshScript = await ensureFreshXArticlePageScript(preflightContext);
+    if (!freshScript.ok) {
+      return { ok: false, reason: freshScript.reason, checks: freshScript.checks, targetContext: buildTargetContextEvidence() };
+    }
+    let checks = freshScript.checks || buildPreflightChecks(preflightContext);
     for (let attempt = 0; attempt < 14; attempt += 1) {
       await delay(attempt < 2 ? 350 : 700);
       await refreshPageState();
