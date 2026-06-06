@@ -98,6 +98,25 @@ const blogImportResult = blogImport.convertBlogHtmlToMarkdown(blogHtmlFixture, {
 });
 const blogImportParsed = shared.parseMarkdown(blogImportResult.markdown);
 const blogImportCounts = shared.segmentCounts(blogImportParsed.segments);
+const wordpressListResult = blogImport.convertBlogHtmlToMarkdown(
+  [
+    "<article>",
+    "<h1>WordPress List</h1>",
+    "<ol>",
+    "<li><strong>环境模拟工具：</strong><ul>",
+    '<li>安卓手机： <a href="/vorb">Vorb（原萝卜）</a>（虚拟安卓环境）。</li>',
+    '<li>电脑端： <a href="/mumu">MuMu 模拟器</a>（需设置为繁体中文并开启 Root 权限）。</li>',
+    "</ul></li>",
+    '<li><strong>核心插件：</strong> <a href="/hookuicc">hookuicc</a>。其作用是拦截 APP 的硬件查询请求，欺骗系统让其认为设备原生支持 eSIM。</li>',
+    '<li><strong>浏览器：</strong><p><a href="/via">Via 浏览器</a></p><p>（轻量级，用于配合支付流程）。</p></li>',
+    '<li><strong>支付卡：</strong><p>有效的</p><p>Visa 或 Mastercard</p><p>（如国内双币卡或外币虚拟卡）。</p></li>',
+    '<li><strong>英国地址生成器：</strong> <a href="/address">点击跳转</a></li>',
+    '<li><strong>Xesim转化卡：</strong> <a href="https://xesim.cc/?DIST=QOJHGw==">https://xesim.cc/?DIST=QOJHGw==</a> 9折优惠码（redman）</li>',
+    "</ol>",
+    "</article>"
+  ].join(""),
+  { url: "https://redman.blog/index.php/2026/06/03/giffgaff2026/" }
+);
 const remoteImageDraft = "Before\n\n![remote cover](https://images.example.test/path/cover.png)\n\nAfter";
 const remoteImageParsed = shared.parseMarkdown(remoteImageDraft);
 const failedRemoteImageMap = new Map(
@@ -699,6 +718,31 @@ assert.equal(blogImportCounts.tweet, 1, "blog iframe tweet should become an X st
 assert.ok(
   blogImportResult.markdown.includes("Original: [Blog Import Fixture](https://redman.blog/posts/blog-import-fixture)"),
   "blog converter should optionally keep the original source link"
+);
+assert.ok(wordpressListResult.ok, "WordPress-style list fixture should convert");
+assert.ok(
+  wordpressListResult.markdown.includes(
+    "2. **核心插件：** [hookuicc](https://redman.blog/hookuicc)。其作用是拦截 APP 的硬件查询请求，欺骗系统让其认为设备原生支持 eSIM。"
+  ),
+  "blog converter should keep inline links and trailing Chinese text in the same numbered list item"
+);
+assert.ok(
+  wordpressListResult.markdown.includes(
+    "3. **浏览器：** [Via 浏览器](https://redman.blog/via)（轻量级，用于配合支付流程）。"
+  ),
+  "blog converter should merge paragraph-wrapped inline content inside WordPress list items"
+);
+assert.ok(
+  wordpressListResult.markdown.includes(
+    "4. **支付卡：** 有效的 Visa 或 Mastercard（如国内双币卡或外币虚拟卡）。"
+  ),
+  "blog converter should merge multiple paragraph fragments inside a single list item"
+);
+assert.ok(
+  !wordpressListResult.markdown.includes("**核心插件：**\n\n[hookuicc]") &&
+    !wordpressListResult.markdown.includes("**浏览器：**\n\n[Via 浏览器]") &&
+    !wordpressListResult.markdown.includes("有效的\n\nVisa 或 Mastercard"),
+  "blog converter should not scatter WordPress list inline content with blank paragraphs"
 );
 assert.ok(plan.html.includes("__XPOSTER_"), "paste plan should include replacement markers");
 assert.ok(

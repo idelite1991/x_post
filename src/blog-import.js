@@ -435,13 +435,66 @@
     return items
       .map((item, index) => {
         const prefix = ordered ? `${index + 1}. ` : "- ";
-        const text = normalizeMarkdown(childrenToMarkdown(item, context) || inlineChildrenToMarkdown(item, context));
+        const text = listItemMarkdown(item, context);
         if (!text) return "";
         const lines = text.split("\n");
         return `${prefix}${lines[0]}${lines.slice(1).map((line) => `\n  ${line}`).join("")}`;
       })
       .filter(Boolean)
       .join("\n");
+  }
+
+  function listItemMarkdown(item, context) {
+    const inlineParts = [];
+    const blocks = [];
+    const flushInline = () => {
+      const inline = normalizeInlineMarkdown(inlineParts.join(""));
+      inlineParts.length = 0;
+      if (inline) blocks.push(inline);
+    };
+
+    for (const child of children(item)) {
+      if (isTextNode(child)) {
+        inlineParts.push(nodeToInlineMarkdown(child, context));
+        continue;
+      }
+      if (!isElementNode(child) || shouldDropElement(child, context.options)) continue;
+      const tag = tagNameOf(child);
+      if (tag === "br") {
+        inlineParts.push(" ");
+        continue;
+      }
+      if (tag === "ul" || tag === "ol") {
+        flushInline();
+        const nested = listMarkdown(child, context, tag === "ol");
+        if (nested) blocks.push(nested);
+        continue;
+      }
+      if (isInlineListChild(child)) {
+        inlineParts.push(inlineishListChildMarkdown(child, context));
+        continue;
+      }
+      const block = normalizeMarkdown(nodeToMarkdown(child, context));
+      if (!block) continue;
+      flushInline();
+      blocks.push(block);
+    }
+    flushInline();
+    return normalizeMarkdown(blocks.join("\n"));
+  }
+
+  function isInlineListChild(node) {
+    const tag = tagNameOf(node);
+    if (!tag) return false;
+    if (!BLOCK_TAGS.has(tag)) return true;
+    return ["p", "div", "span"].includes(tag) && !hasBlockChildren(node);
+  }
+
+  function inlineishListChildMarkdown(node, context) {
+    const tag = tagNameOf(node);
+    if (tag === "p" || tag === "div") return ` ${inlineChildrenToMarkdown(node, context)} `;
+    if (tag === "span") return inlineChildrenToMarkdown(node, context);
+    return nodeToInlineMarkdown(node, context);
   }
 
   function quoteMarkdown(text) {
@@ -677,7 +730,8 @@
     return String(value || "")
       .replace(/[ \t]*\n[ \t]*/g, "\n")
       .replace(/[ \t]{2,}/g, " ")
-      .replace(/\s+([,.;:!?])/g, "$1")
+      .replace(/\s+([,.;:!?，。；：！？、（）【】《》])/g, "$1")
+      .replace(/([（【《])\s+/g, "$1")
       .trim();
   }
 
