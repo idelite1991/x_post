@@ -117,6 +117,21 @@ const wordpressListResult = blogImport.convertBlogHtmlToMarkdown(
   ].join(""),
   { url: "https://redman.blog/index.php/2026/06/03/giffgaff2026/" }
 );
+const wordpressColumnsResult = blogImport.convertBlogHtmlToMarkdown(
+  [
+    "<article>",
+    "<h1>WordPress Columns</h1>",
+    '<div class="wp-block-columns">',
+    '<div class="wp-block-column"><figure class="wp-block-image"><img src="/images/step-1.png" alt="Step 1"></figure></div>',
+    '<div class="wp-block-column"><figure class="wp-block-image"><img src="/images/step-2.png" alt="Step 2"></figure></div>',
+    '<div class="wp-block-column"><figure class="wp-block-image"><img src="/images/step-3.png" alt="Step 3"></figure></div>',
+    "</div>",
+    "</article>"
+  ].join(""),
+  { url: "https://redman.blog/index.php/2026/06/03/giffgaff2026/" }
+);
+const wordpressColumnsParsed = shared.parseMarkdown(wordpressColumnsResult.markdown);
+const wordpressColumnsCounts = shared.segmentCounts(wordpressColumnsParsed.segments);
 const remoteImageDraft = "Before\n\n![remote cover](https://images.example.test/path/cover.png)\n\nAfter";
 const remoteImageParsed = shared.parseMarkdown(remoteImageDraft);
 const failedRemoteImageMap = new Map(
@@ -743,6 +758,20 @@ assert.ok(
     !wordpressListResult.markdown.includes("**浏览器：**\n\n[Via 浏览器]") &&
     !wordpressListResult.markdown.includes("有效的\n\nVisa 或 Mastercard"),
   "blog converter should not scatter WordPress list inline content with blank paragraphs"
+);
+assert.ok(wordpressColumnsResult.ok, "WordPress columns fixture should convert");
+assert.equal(wordpressColumnsResult.imageGroups.length, 1, "WordPress columns should become one image group");
+assert.equal(wordpressColumnsResult.imageGroups[0].images.length, 3, "WordPress columns image group should keep all source images");
+assert.equal(wordpressColumnsResult.images.length, 1, "WordPress columns should expose one grouped Markdown image");
+assert.equal(wordpressColumnsCounts.image, 1, "WordPress columns should parse as one Markdown image segment");
+assert.ok(
+  wordpressColumnsResult.markdown.includes("xposter-blog-image-group:blog-image-group-1"),
+  "WordPress columns should use a resolvable image group placeholder before side panel composition"
+);
+assert.ok(
+  wordpressColumnsResult.imageGroups[0].fallbackMarkdown.includes("![Step 1](https://redman.blog/images/step-1.png)") &&
+    wordpressColumnsResult.imageGroups[0].fallbackMarkdown.includes("![Step 3](https://redman.blog/images/step-3.png)"),
+  "WordPress columns image group should keep separate image fallback Markdown"
 );
 assert.ok(plan.html.includes("__XPOSTER_"), "paste plan should include replacement markers");
 assert.ok(

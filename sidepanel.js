@@ -3364,7 +3364,7 @@
     }
   }
 
-  function convertFetchedBlogToPreview() {
+  async function convertFetchedBlogToPreview() {
     if (!blogImport?.convertBlogHtmlToMarkdown) {
       setBlogImportStatus("Converter unavailable", "Reload xPoster and try again.", "error");
       return;
@@ -3378,7 +3378,7 @@
     syncBlogImportControls();
     setBlogImportStatus("Converting article", "Extracting the article body and turning HTML into Markdown.", "ready");
     try {
-      const result = blogImport.convertBlogHtmlToMarkdown(blogImportState.html, blogImportOptionsPayload());
+      let result = blogImport.convertBlogHtmlToMarkdown(blogImportState.html, blogImportOptionsPayload());
       if (!result?.ok) {
         blogImportState.markdown = "";
         blogImportState.result = result || null;
@@ -3387,6 +3387,10 @@
         renderBlogWarnings(result?.warnings || []);
         setBlogImportStatus("Conversion failed", result?.error || "Could not convert this HTML.", "error");
         return;
+      }
+      if (result.imageGroups?.length) {
+        setBlogImportStatus("Combining image columns", `Preparing ${result.imageGroups.length} WordPress image group(s).`, "ready");
+        result = await resolveBlogImageGroups(result);
       }
       blogImportState.markdown = result.markdown || "";
       blogImportState.result = result;
@@ -3408,6 +3412,118 @@
       blogImportState.converting = false;
       syncBlogImportControls();
     }
+  }
+
+  async function resolveBlogImageGroups(result) {
+    const groups = Array.isArray(result?.imageGroups) ? result.imageGroups : [];
+    if (!groups.length) return result;
+    let markdown = String(result.markdown || "");
+    const warnings = [...(result.warnings || [])];
+    const images = [...(result.images || [])];
+    let resolved = 0;
+    for (const group of groups) {
+      try {
+        const rendered = await renderBlogImageGroup(group);
+        markdown = markdown.split(group.placeholder).join(rendered.dataUri);
+        for (const image of images) {
+          if (image.url === group.placeholder) {
+            image.url = rendered.dataUri;
+            image.grouped = true;
+            image.bytes = rendered.bytes;
+            image.mime = rendered.mime;
+          }
+        }
+        resolved += 1;
+      } catch (error) {
+        markdown = markdown.split(imageGroupMarkdownSource(group)).join(group.fallbackMarkdown || "");
+        markdown = markdown.split(group.placeholder).join(group.images?.[0]?.url || "");
+        warnings.push(`Could not combine ${group.images?.length || 0} image column item(s): ${error?.message || String(error)}. Kept them as separate Markdown images.`);
+      }
+    }
+    return {
+      ...result,
+      markdown,
+      images,
+      warnings,
+      stats: {
+        ...(result.stats || {}),
+        characters: markdown.length,
+        images: images.length,
+        imageGroupsResolved: resolved
+      }
+    };
+  }
+
+  function imageGroupMarkdownSource(group) {
+    const alt = String(group?.alt || "image group").replace(/\\/g, "\\\\").replace(/\]/g, "\\]");
+    return `![${alt}](${group?.placeholder || ""})`;
+  }
+
+  async function renderBlogImageGroup(group) {
+    const groupImages = Array.isArray(group?.images) ? group.images : [];
+    if (groupImages.length < 2) throw new Error("The image group has fewer than two images");
+    if (!hasRuntimeMessagingApi()) throw new Error("Extension context unavailable");
+    const origins = Array.from(new Set(groupImages.map((image) => blogUrlOrigin(image.url)).filter(Boolean)));
+    if (origins.length) {
+      const permission = await requestRemoteImageAccessForOrigins(origins, null);
+      if (!permission.ok) throw new Error(permission.error || "Image host permission was not granted");
+    }
+    const payloads = [];
+    for (const image of groupImages) {
+      const response = await chrome.runtime.sendMessage({ type: "xposter:fetch-image", url: image.url });
+      if (!response?.ok) throw new Error(response?.error || `Could not download ${image.url}`);
+      payloads.push({ ...image, ...response });
+    }
+    return composeBlogImageGroup(payloads, group);
+  }
+
+  async function composeBlogImageGroup(payloads, group) {
+    const loaded = await Promise.all(payloads.map(loadBlogGroupImage));
+    const gap = 24;
+    const maxWidth = 1800;
+    const maxHeight = 1600;
+    const minNaturalHeight = Math.min(...loaded.map((item) => item.image.naturalHeight || item.image.height || 1));
+    let targetHeight = Math.min(1200, Math.max(1, minNaturalHeight));
+    let widths = loaded.map((item) => Math.max(1, Math.round(((item.image.naturalWidth || item.image.width || 1) / (item.image.naturalHeight || item.image.height || 1)) * targetHeight)));
+    let totalWidth = widths.reduce((sum, value) => sum + value, 0) + gap * (loaded.length - 1);
+    const scale = Math.min(1, maxWidth / Math.max(1, totalWidth), maxHeight / Math.max(1, targetHeight));
+    if (scale < 1) {
+      targetHeight = Math.max(1, Math.floor(targetHeight * scale));
+      widths = loaded.map((item) => Math.max(1, Math.round(((item.image.naturalWidth || item.image.width || 1) / (item.image.naturalHeight || item.image.height || 1)) * targetHeight)));
+      totalWidth = widths.reduce((sum, value) => sum + value, 0) + gap * (loaded.length - 1);
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, totalWidth);
+    canvas.height = Math.max(1, targetHeight);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Canvas rendering is unavailable");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    let x = 0;
+    loaded.forEach((item, index) => {
+      ctx.drawImage(item.image, x, 0, widths[index], targetHeight);
+      x += widths[index] + gap;
+    });
+    const blob = await new Promise((resolve, reject) => {
+      canvas.toBlob((value) => (value ? resolve(value) : reject(new Error("Could not render image group"))), "image/jpeg", 0.92);
+    });
+    const buffer = await blob.arrayBuffer();
+    const base64 = shared.arrayBufferToBase64(buffer);
+    return {
+      dataUri: `data:${blob.type || "image/jpeg"};base64,${base64}`,
+      mime: blob.type || "image/jpeg",
+      bytes: buffer.byteLength,
+      fileName: `${String(group?.id || "blog-image-group")}.jpg`
+    };
+  }
+
+  function loadBlogGroupImage(payload) {
+    return new Promise((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve({ payload, image });
+      image.onerror = () => reject(new Error(`Could not decode ${payload.url || "image"}`));
+      image.src = `data:${payload.mime || "image/png"};base64,${payload.base64}`;
+    });
   }
 
   function blogMarkdownDraftText() {

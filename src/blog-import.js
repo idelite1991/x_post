@@ -129,6 +129,7 @@
       titleNorm: normalizeComparisonText(title),
       droppedTitleHeading: false,
       images: [],
+      imageGroups: [],
       tables: [],
       warnings
     };
@@ -151,11 +152,13 @@
       markdown,
       rootSelector: selected.selector || "",
       images: context.images,
+      imageGroups: context.imageGroups,
       tables: context.tables,
       warnings,
       stats: {
         characters: markdown.length,
         images: context.images.length,
+        imageGroups: context.imageGroups.length,
         tables: context.tables.length,
         rootSelector: selected.selector || ""
       }
@@ -317,6 +320,10 @@
     if (shouldDropElement(node, context.options)) return "";
 
     const tag = tagNameOf(node);
+    if (isWordPressImageGroupNode(node)) {
+      const group = imageGroupMarkdown(node, context);
+      if (group) return group;
+    }
     if (/^h[1-6]$/.test(tag)) {
       const text = normalizeInlineMarkdown(inlineChildrenToMarkdown(node, context));
       if (!text) return "";
@@ -379,7 +386,60 @@
     if (!src) return "";
     const alt = normalizeInlineText(attr(node, "alt") || attr(node, "title") || "image");
     context.images.push({ url: src, alt });
-    return `![${escapeImageAlt(alt)}](${escapeMarkdownUrl(src)})`;
+    return imageMarkdownFromSource(src, alt);
+  }
+
+  function imageMarkdownFromSource(src, alt = "image") {
+    return `![${escapeImageAlt(alt || "image")}](${escapeMarkdownUrl(src)})`;
+  }
+
+  function isWordPressImageGroupNode(node) {
+    const identity = nodeIdentity(node);
+    return /\b(wp-block-columns|wp-block-gallery|blocks-gallery-grid|gallery-columns-\d+)\b/i.test(identity);
+  }
+
+  function imageGroupMarkdown(node, context) {
+    const groupImages = imageGroupSources(node, context);
+    if (groupImages.length < 2) return "";
+    const id = `blog-image-group-${context.imageGroups.length + 1}`;
+    const placeholder = `xposter-blog-image-group:${id}`;
+    const alt = imageGroupAlt(groupImages, context.imageGroups.length + 1);
+    const fallbackMarkdown = groupImages.map((image) => imageMarkdownFromSource(image.url, image.alt)).join("\n\n");
+    context.imageGroups.push({
+      id,
+      placeholder,
+      alt,
+      images: groupImages,
+      fallbackMarkdown
+    });
+    context.images.push({
+      url: placeholder,
+      alt,
+      grouped: true,
+      count: groupImages.length,
+      sources: groupImages.map((image) => image.url)
+    });
+    return imageMarkdownFromSource(placeholder, alt);
+  }
+
+  function imageGroupSources(node, context) {
+    const seen = new Set();
+    const images = [];
+    for (const img of descendantElements(node, "img", context.options)) {
+      const url = imageSource(img, context.baseUrl);
+      if (!url || seen.has(url)) continue;
+      seen.add(url);
+      images.push({
+        url,
+        alt: normalizeInlineText(attr(img, "alt") || attr(img, "title") || `image ${images.length + 1}`)
+      });
+    }
+    return images;
+  }
+
+  function imageGroupAlt(images, index) {
+    const labels = images.map((image) => image.alt).filter(Boolean).slice(0, 3);
+    return labels.length ? labels.join(" / ") : `image group ${index}`;
   }
 
   function imageSource(node, baseUrl) {
