@@ -2081,6 +2081,8 @@ assert.ok(
     sidepanelText.includes("i18n.languageOptions()") &&
     sidepanelCss.includes(".language-option") &&
     sidepanelCss.includes("text-align: center;") &&
+    /\.language-options\s*\{[\s\S]*?z-index:\s*60;/.test(sidepanelCss) &&
+    /\.setting-row-language\s*\{[\s\S]*?position:\s*relative;[\s\S]*?z-index:\s*20;/.test(sidepanelCss) &&
     sidepanelText.includes("window.xPosterSidepanelMessages?.register?.(i18n, shared") &&
     sidepanelMessagesText.includes("window.xPosterSidepanelMessages = { register }") &&
     sidepanelText.includes("const sidepanelPatterns = window.xPosterSidepanelPatterns") &&
