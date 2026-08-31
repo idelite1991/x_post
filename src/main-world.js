@@ -130,7 +130,7 @@
 
   function pasteHtml(html, plain) {
     const editor = findEditorElement();
-    if (!editor) return false;
+    if (!editor) return { ok: false, error: "X editor element was not reachable" };
     editor.focus();
     const data = new DataTransfer();
     data.setData("text/html", html);
@@ -143,7 +143,8 @@
     if (event.clipboardData !== data) {
       Object.defineProperty(event, "clipboardData", { value: data });
     }
-    return editor.dispatchEvent(event);
+    const notCanceled = editor.dispatchEvent(event);
+    return { ok: true, defaultPrevented: event.defaultPrevented, notCanceled };
   }
 
   function isDraftCharacterMetadata(character, requireStyle = true) {
@@ -330,16 +331,112 @@
     return count;
   }
 
-  async function waitForDraftMarkers(markerPrefix, expectedCount, timeoutMs = 4000) {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      const latestNode = findDraftStateNode();
-      if (latestNode && countMarkerTokens(latestNode, markerPrefix) >= expectedCount) {
-        return latestNode;
-      }
-      await sleep(100);
+  function blockTextLength(block) {
+    if (!block) return 0;
+    if (typeof block.getLength === "function") return block.getLength();
+    return String(block.getText?.() || "").length;
+  }
+
+  function selectDraftContent(draftNode) {
+    const editorState = draftNode?.props?.editorState;
+    if (!editorState) return { ok: false, error: "Draft.js editor state was not reachable" };
+    const EditorState = editorState.constructor;
+    const SelectionState = editorState.getSelection().constructor;
+    const blockMap = editorState.getCurrentContent().getBlockMap();
+    const firstBlock = blockMap.first?.();
+    const lastBlock = blockMap.last?.();
+    const firstKey = firstBlock?.getKey?.();
+    const lastKey = lastBlock?.getKey?.();
+    if (!firstKey || !lastKey) return { ok: false, error: "Draft.js content blocks were not reachable" };
+    const selection = SelectionState.createEmpty(firstKey).merge({
+      anchorKey: firstKey,
+      anchorOffset: 0,
+      focusKey: lastKey,
+      focusOffset: blockTextLength(lastBlock),
+      hasFocus: true,
+      isBackward: false
+    });
+    draftNode.props.onChange(EditorState.forceSelection(editorState, selection));
+    return { ok: true, firstKey, lastKey };
+  }
+
+  function moveDraftSelectionToEnd(draftNode) {
+    try {
+      const editorState = draftNode?.props?.editorState;
+      if (!editorState) return false;
+      const EditorState = editorState.constructor;
+      draftNode.props.onChange(EditorState.moveSelectionToEnd(editorState));
+      return true;
+    } catch (error) {
+      console.warn(LOG, "selection collapse failed", error);
+      return false;
     }
-    return findDraftStateNode();
+  }
+
+  async function pasteHtmlReplacingDraft(draftNode, html, plain) {
+    const selection = selectDraftContent(draftNode);
+    await sleep(selection.ok ? 100 : 0);
+    const paste = pasteHtml(html, plain);
+    await sleep(250);
+    const latestNode = findDraftStateNode() || draftNode;
+    moveDraftSelectionToEnd(latestNode);
+    return { ...paste, selection, draftNode: latestNode };
+  }
+
+  function draftTextContent(draftNode) {
+    const parts = [];
+    draftNode?.props?.editorState
+      ?.getCurrentContent?.()
+      ?.getBlockMap?.()
+      ?.forEach((block) => {
+        if (block.getType?.() === "atomic") return;
+        const text = block.getText?.();
+        if (text) parts.push(text);
+      });
+    return parts.join("\n");
+  }
+
+  function normalizeDraftSearchText(value) {
+    return String(value || "").replace(/\s+/g, " ").trim();
+  }
+
+  function importVerificationTexts(blocks = []) {
+    const texts = [];
+    for (const block of blocks || []) {
+      const text = normalizeDraftSearchText(block?.text || "");
+      if (!text || text.includes("__XPOSTER_")) continue;
+      texts.push(text.length > 120 ? text.slice(0, 120) : text);
+    }
+    if (texts.length <= 4) return texts;
+    return [texts[0], texts[1], texts[Math.floor(texts.length / 2)], texts[texts.length - 1]];
+  }
+
+  function draftContainsImportText(draftNode, blocks = []) {
+    const candidates = importVerificationTexts(blocks);
+    if (!candidates.length) return true;
+    const haystack = normalizeDraftSearchText(draftTextContent(draftNode));
+    return candidates.every((text) => haystack.includes(text));
+  }
+
+  async function waitForInitialWrite(draftNode, payload, timeoutMs = 5500) {
+    const expectedMarkers = (payload.plan || []).length;
+    const deadline = Date.now() + timeoutMs;
+    let latestNode = draftNode;
+    let markerCount = 0;
+    let textOk = false;
+    while (Date.now() < deadline) {
+      latestNode = findDraftStateNode() || latestNode;
+      markerCount = countMarkerTokens(latestNode, payload.markerPrefix);
+      textOk = draftContainsImportText(latestNode, payload.blocks);
+      if ((expectedMarkers <= 0 || markerCount >= expectedMarkers) && textOk) {
+        return { ok: true, draftNode: latestNode, expectedMarkers, markerCount, textOk };
+      }
+      await sleep(120);
+    }
+    latestNode = findDraftStateNode() || latestNode;
+    markerCount = countMarkerTokens(latestNode, payload.markerPrefix);
+    textOk = draftContainsImportText(latestNode, payload.blocks);
+    return { ok: false, draftNode: latestNode, expectedMarkers, markerCount, textOk };
   }
 
   function replaceMarkerWithAtomic(contentState, marker, entityType, data, mutability, sampleBlock) {
@@ -1325,6 +1422,36 @@
     return style.display !== "none" && style.visibility !== "hidden" && style.opacity !== "0";
   }
 
+  function normalizeVisibleText(value) {
+    return String(value || "").replace(/\s+/g, " ").trim();
+  }
+
+  function findVisibleSaveFailureMessage() {
+    const patterns = [
+      /最近.{0,12}(更新|變更|更改).{0,12}(尚未|未).{0,12}(儲存|保存)/i,
+      /recent.{0,24}(update|changes?).{0,24}(not|n't).{0,12}saved/i,
+      /check.{0,24}content.{0,24}try again/i
+    ];
+    const candidates = document.querySelectorAll('[role="alert"], [aria-live], [data-testid*="toast" i], div[dir="auto"], span');
+    for (const element of candidates) {
+      if (!isVisible(element)) continue;
+      const text = normalizeVisibleText(element.textContent);
+      if (text.length < 12 || text.length > 260) continue;
+      if (patterns.some((pattern) => pattern.test(text))) return text;
+    }
+    return "";
+  }
+
+  async function waitForVisibleSaveFailureMessage(timeoutMs = 2600) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const message = findVisibleSaveFailureMessage();
+      if (message) return message;
+      await sleep(260);
+    }
+    return findVisibleSaveFailureMessage();
+  }
+
   async function runFlow(payload) {
     cancelRequested = false;
     let draftNode = findDraftStateNode();
@@ -1355,7 +1482,9 @@
         graphql: null,
         bodyBlockDeleted: null,
         skippedReason: null
-      }
+      },
+      initialWrite: null,
+      saveFailure: null
     };
 
     try {
@@ -1364,16 +1493,65 @@
 
       throwIfCancelled();
       progress("Pasting structured Markdown...");
-      draftNode = await ensureDraftCharacterSample(draftNode);
-      throwIfCancelled();
-      const writeResult = writeDraftBlocks(draftNode, payload.blocks);
-      if (!writeResult.ok) {
-        console.warn(LOG, "structured block write failed; falling back to paste", writeResult.error);
-        pasteHtml(payload.html, payload.plain);
+      let pasteResult = await pasteHtmlReplacingDraft(draftNode, payload.html, payload.plain);
+      let writeCheck = await waitForInitialWrite(pasteResult.draftNode || draftNode, payload);
+      summary.initialWrite = {
+        method: "paste",
+        ok: writeCheck.ok,
+        expectedMarkers: writeCheck.expectedMarkers,
+        markerCount: writeCheck.markerCount,
+        textOk: writeCheck.textOk,
+        pasteDefaultPrevented: Boolean(pasteResult.defaultPrevented),
+        selectionOk: Boolean(pasteResult.selection?.ok),
+        fallback: null
+      };
+      markersWritten = Boolean(writeCheck.markerCount);
+
+      if (!writeCheck.ok) {
+        console.warn(LOG, "native paste did not fully reach Draft.js; falling back to structured write", summary.initialWrite);
+        progress("Retrying editor write...");
+        draftNode = await ensureDraftCharacterSample(writeCheck.draftNode || pasteResult.draftNode || draftNode);
+        throwIfCancelled();
+        const structuredResult = writeDraftBlocks(draftNode, payload.blocks);
+        let structuredCheck = await waitForInitialWrite(findDraftStateNode() || draftNode, payload);
+        summary.initialWrite.fallback = {
+          method: "draftjs",
+          ok: Boolean(structuredResult.ok && structuredCheck.ok),
+          writeOk: Boolean(structuredResult.ok),
+          error: structuredResult.error || null,
+          expectedMarkers: structuredCheck.expectedMarkers,
+          markerCount: structuredCheck.markerCount,
+          textOk: structuredCheck.textOk
+        };
+        markersWritten = markersWritten || Boolean(structuredCheck.markerCount);
+        if (!structuredResult.ok || !structuredCheck.ok) {
+          console.warn(LOG, "structured block write failed; retrying with native paste", summary.initialWrite.fallback);
+          pasteResult = await pasteHtmlReplacingDraft(structuredCheck.draftNode || draftNode, payload.html, payload.plain);
+          structuredCheck = await waitForInitialWrite(pasteResult.draftNode || draftNode, payload);
+          summary.initialWrite.fallback.secondPaste = {
+            method: "paste",
+            ok: structuredCheck.ok,
+            expectedMarkers: structuredCheck.expectedMarkers,
+            markerCount: structuredCheck.markerCount,
+            textOk: structuredCheck.textOk,
+            pasteDefaultPrevented: Boolean(pasteResult.defaultPrevented),
+            selectionOk: Boolean(pasteResult.selection?.ok)
+          };
+          markersWritten = markersWritten || Boolean(structuredCheck.markerCount);
+        }
+        writeCheck = structuredCheck;
       }
-      draftNode = await waitForDraftMarkers(payload.markerPrefix, (payload.plan || []).length);
+
+      throwIfCancelled();
+      draftNode = writeCheck.draftNode || findDraftStateNode() || draftNode;
+      if (!writeCheck.ok) {
+        throw new Error(
+          `X editor did not accept the Markdown write (${writeCheck.markerCount}/${writeCheck.expectedMarkers} marker(s), text ${writeCheck.textOk ? "present" : "missing"}). Refresh this X Article tab and write again.`
+        );
+      }
       if (!draftNode) throw new Error("X Draft.js editor was not reachable after writing Markdown");
-      markersWritten = true;
+      markersWritten = writeCheck.expectedMarkers > 0;
+      moveDraftSelectionToEnd(draftNode);
       await sleep(150);
       throwIfCancelled();
       articleId ||= articleIdFromUrl();
@@ -1501,6 +1679,12 @@
       draftNode = findDraftStateNode() || draftNode;
       summary.markersCleaned += cleanupMarkers(draftNode, payload.markerPrefix);
       kickRender(draftNode);
+      progress("Checking draft save state...");
+      const saveFailure = await waitForVisibleSaveFailureMessage();
+      if (saveFailure) {
+        summary.saveFailure = { message: saveFailure };
+        throw new Error(`X reported the draft was not saved: ${saveFailure}. Refresh this X Article tab, then write again.`);
+      }
       await sleep(250);
       post("done", { summary });
     } catch (error) {

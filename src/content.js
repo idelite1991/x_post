@@ -55,6 +55,8 @@
     "Open X Articles first": "请先打开 X 文章",
     "X editor bridge is not ready": "X 编辑器桥接尚未就绪",
     "Writing into X editor...": "正在写入 X 编辑器...",
+    "Retrying editor write...": "正在重试编辑器写入...",
+    "Checking draft save state...": "正在检查草稿保存状态...",
     "Could not open X Articles": "无法打开 X 文章",
     "Could not open X Article": "无法打开 X 文章",
     "Could not write dropped Markdown": "无法写入拖入的 Markdown",

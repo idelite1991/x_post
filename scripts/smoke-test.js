@@ -279,6 +279,7 @@ vm.runInNewContext(
      "Article title Markdown tools": "文章标题区 Markdown 工具",
      "MD": "MD",
      "Queue Markdown drafts": "加入 Markdown 草稿队列",
+     "Checking draft save state...": "正在检查草稿保存状态...",
      "Release to add them to the xPoster side panel.": "松开后加入 xPoster 侧边栏。"
    }));
    const CONTENT_EN_TEXT = new Map(Array.from(CONTENT_ZH_TEXT.entries()).map(([en, zh]) => [zh, en]));
@@ -1287,6 +1288,8 @@ assert.equal(
   "Preparing Markdown...",
   "partially supported languages should fall back to English instead of mixing Chinese"
 );
+statusSandbox.state.language = "zh-CN";
+assert.equal(statusSandbox.statusHelpers.translateContentText("Checking draft save state..."), "正在检查草稿保存状态...", "X page save-state progress should be localized");
 assert.ok(
   mainWorldText.includes("uploadFilesToEditor"),
   "main-world bridge should hand dropped image files to X's own uploader"
@@ -1451,7 +1454,7 @@ assert.ok(
 );
 assert.ok(
   mainWorldText.includes("let markersWritten = false") &&
-    mainWorldText.includes("markersWritten = true") &&
+    mainWorldText.includes("markersWritten = writeCheck.expectedMarkers > 0") &&
     mainWorldText.includes("if (markersWritten)") &&
     mainWorldText.includes('progress("Cleaning up import markers...", error?.cancelled ? "warn" : "work")') &&
     mainWorldText.includes('console.warn(LOG, "marker cleanup after interrupted import failed", cleanupError)') &&
@@ -1465,6 +1468,23 @@ assert.ok(
     sidepanelText.includes('recordLiveProgressEvent("cancelled", { reason: response?.error || "Writing stopped by user.", summary: response?.mainSummary || null });') &&
     sidepanelText.includes('recordLiveProgressEvent("error", { error: response?.error || "unknown error", summary: response?.mainSummary || null });'),
   "interrupted main-world imports should clean temporary xPoster markers and carry the cleanup summary back to sidepanel progress"
+);
+assert.ok(
+  mainWorldText.includes("async function pasteHtmlReplacingDraft") &&
+    mainWorldText.includes("function selectDraftContent") &&
+    mainWorldText.includes("async function waitForInitialWrite") &&
+    mainWorldText.includes('method: "paste"') &&
+    mainWorldText.includes('method: "draftjs"') &&
+    mainWorldText.includes("native paste did not fully reach Draft.js; falling back to structured write"),
+  "main-world should prefer native paste, verify the initial write, and keep Draft.js structured write as fallback"
+);
+assert.ok(
+  mainWorldText.includes("function findVisibleSaveFailureMessage") &&
+    mainWorldText.includes("async function waitForVisibleSaveFailureMessage") &&
+    mainWorldText.includes("X reported the draft was not saved") &&
+    mainWorldText.includes("summary.saveFailure = { message: saveFailure };") &&
+    contentScriptText.includes('"Checking draft save state...": "正在检查草稿保存状态..."'),
+  "main-world should surface X save-failure toasts instead of reporting a false successful write"
 );
 assert.equal(mainMediaSandbox.pendingUpload?.entityKey, "entity-1", "main-world should observe a pending X media placeholder entity");
 assert.equal(mainMediaSandbox.pendingUpload?.blockKey, "block-1", "main-world should observe a pending X media placeholder block");
