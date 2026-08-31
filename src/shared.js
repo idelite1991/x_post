@@ -2,20 +2,36 @@
   const STYLE_TAGS = {
     Bold: "strong",
     Italic: "em",
-    Strikethrough: "s",
-    Code: "code"
+    Strikethrough: "s"
   };
 
   const BLOCK_TAGS = {
     "header-one": "h1",
     "header-two": "h2",
-    "header-three": "h3",
-    "header-four": "h4",
-    "header-five": "h5",
-    "header-six": "h6",
     blockquote: "blockquote",
     unstyled: "p"
   };
+
+  const X_ARTICLE_BLOCK_TYPES = new Set([
+    "unstyled",
+    "header-one",
+    "header-two",
+    "blockquote",
+    "unordered-list-item",
+    "ordered-list-item"
+  ]);
+
+  function xArticleBlockType(type) {
+    const value = String(type || "unstyled");
+    if (/^header-(?:three|four|five|six)$/.test(value)) return "header-two";
+    return X_ARTICLE_BLOCK_TYPES.has(value) ? value : "unstyled";
+  }
+
+  function xArticleInlineStyleRanges(ranges = []) {
+    return ranges
+      .filter((range) => ["Bold", "Italic", "Strikethrough"].includes(range?.style))
+      .map((range) => ({ ...range }));
+  }
 
   const LOCAL_DB = "xposter_local_assets";
   const LOCAL_STORE = "handles";
@@ -617,12 +633,14 @@
 
     const marker = (type) => `${prefix}${type}_${index++}__`;
     const addBlock = (type, text, segment = null) => {
+      const normalizedType = xArticleBlockType(type);
       blocks.push({
-        type: type || "unstyled",
+        type: normalizedType,
         text: String(text ?? "").replace(/\n+/g, " "),
-        inlineStyleRanges: (segment?.inlineStyleRanges || []).map((range) => ({ ...range })),
+        inlineStyleRanges: xArticleInlineStyleRanges(segment?.inlineStyleRanges),
         links: (segment?.links || []).map((link) => ({ ...link }))
       });
+      return normalizedType;
     };
     const flushList = () => {
       if (!listTag) return;
@@ -654,16 +672,16 @@
     for (const segment of segments) {
       if (segment.type === "text") {
         const rendered = renderInlineHtml(segment) || "<br>";
-        addBlock(segment.kind, segment.text || "", segment);
-        if (segment.kind === "unordered-list-item" || segment.kind === "ordered-list-item") {
-          const nextTag = segment.kind === "unordered-list-item" ? "ul" : "ol";
+        const blockType = addBlock(segment.kind, segment.text || "", segment);
+        if (blockType === "unordered-list-item" || blockType === "ordered-list-item") {
+          const nextTag = blockType === "unordered-list-item" ? "ul" : "ol";
           if (listTag && listTag !== nextTag) flushList();
           listTag = nextTag;
           listItems.push(rendered);
           continue;
         }
         flushList();
-        const tag = BLOCK_TAGS[segment.kind] || "p";
+        const tag = BLOCK_TAGS[blockType] || "p";
         html.push(`<${tag}>${rendered}</${tag}>`);
         continue;
       }
@@ -743,8 +761,8 @@
           });
         } else {
           const fallback = tableToMarkdown(segment);
-          html.push(`<pre><code>${escapeHtml(fallback)}</code></pre>`);
-          addBlock("code-block", fallback);
+          html.push(`<p>${escapeHtml(fallback).replace(/\n/g, "<br>")}</p>`);
+          addBlock("unstyled", fallback);
         }
       }
     }

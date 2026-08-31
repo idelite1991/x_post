@@ -183,6 +183,41 @@
     return findDraftCharacterSample(draftNode)?.block || null;
   }
 
+  function draftBlockKey(usedKeys) {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const key = Math.random().toString(36).slice(2, 7).padEnd(5, "0");
+      if (!usedKeys.has(key)) {
+        usedKeys.add(key);
+        return key;
+      }
+    }
+    throw new Error("Could not create a unique Draft.js block key");
+  }
+
+  function xArticleBlockType(type) {
+    const value = String(type || "unstyled");
+    if (/^header-(?:three|four|five|six)$/.test(value)) return "header-two";
+    if (["unstyled", "header-one", "header-two", "blockquote", "unordered-list-item", "ordered-list-item"].includes(value)) {
+      return value;
+    }
+    return "unstyled";
+  }
+
+  function xArticleText(value) {
+    return String(value || "")
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, " ")
+      .replace(/\uFFFC/g, " ");
+  }
+
+  function xArticleLinkUrl(value) {
+    try {
+      const url = new URL(String(value || ""), location.href);
+      return url.protocol === "http:" || url.protocol === "https:" ? url.href : "";
+    } catch {
+      return "";
+    }
+  }
+
   async function ensureDraftCharacterSample(draftNode) {
     if (findDraftSampleBlock(draftNode)) return draftNode;
     const editor = findEditorElement();
@@ -220,19 +255,21 @@
     let nextContent = contentState;
     let nextBlockMap = BlockMap();
     const createdKeys = [];
+    const usedKeys = new Set();
 
     for (let index = 0; index < blocks.length; index += 1) {
       const block = blocks[index] || {};
-      const text = String(block.text || "");
-      const key = `${Math.random().toString(36).slice(2, 7)}${index.toString(36)}`;
+      const text = xArticleText(block.text);
+      const key = draftBlockKey(usedKeys);
       let characterList = CharacterList();
       const entityRanges = new Map();
 
       for (const link of block.links || []) {
         const offset = Number(link.offset) || 0;
-        const length = Math.max(0, Number(link.length) || 0);
-        if (!length || !link.url) continue;
-        nextContent = nextContent.createEntity("LINK", "MUTABLE", { url: String(link.url) });
+        const length = Math.min(text.length - offset, Math.max(0, Number(link.length) || 0));
+        const url = xArticleLinkUrl(link.url);
+        if (offset < 0 || !length || !url) continue;
+        nextContent = nextContent.createEntity("LINK", "MUTABLE", { url });
         entityRanges.set(`${offset}:${offset + length}`, nextContent.getLastCreatedEntityKey());
       }
 
@@ -256,7 +293,7 @@
 
       const nextBlock = sampleBlock.merge({
         key,
-        type: block.type || "unstyled",
+        type: xArticleBlockType(block.type),
         text,
         characterList,
         depth: block.type === "unordered-list-item" || block.type === "ordered-list-item" ? 0 : 0,
@@ -280,14 +317,11 @@
   }
 
   function draftInlineStyleName(style) {
-    return (
-      {
-        Bold: "BOLD",
-        Italic: "ITALIC",
-        Strikethrough: "STRIKETHROUGH",
-        Code: "CODE"
-      }[style] || style
-    );
+    return {
+      Bold: "BOLD",
+      Italic: "ITALIC",
+      Strikethrough: "STRIKETHROUGH"
+    }[style] || null;
   }
 
   function findMarkerLocation(contentState, marker, options = {}) {
@@ -365,7 +399,30 @@
       const editorState = draftNode?.props?.editorState;
       if (!editorState) return false;
       const EditorState = editorState.constructor;
-      draftNode.props.onChange(EditorState.moveSelectionToEnd(editorState));
+      const SelectionState = editorState.getSelection().constructor;
+      const lastBlock = editorState.getCurrentContent().getBlockMap().last?.();
+      const lastKey = lastBlock?.getKey?.();
+      if (!lastKey) return false;
+      const offset = blockTextLength(lastBlock);
+      const selection = SelectionState.createEmpty(lastKey).merge({
+        anchorKey: lastKey,
+        anchorOffset: offset,
+        focusKey: lastKey,
+        focusOffset: offset,
+        hasFocus: true,
+        isBackward: false
+      });
+      draftNode.props.onChange(EditorState.forceSelection(editorState, selection));
+      const editor = findEditorElement();
+      if (editor) {
+        editor.focus();
+        const range = document.createRange();
+        range.selectNodeContents(editor);
+        range.collapse(false);
+        const nativeSelection = window.getSelection();
+        nativeSelection?.removeAllRanges();
+        nativeSelection?.addRange(range);
+      }
       return true;
     } catch (error) {
       console.warn(LOG, "selection collapse failed", error);

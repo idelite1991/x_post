@@ -4,7 +4,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const root = path.resolve(__dirname, "..");
-const readText = (relativePath) => fs.readFileSync(path.join(root, relativePath), "utf8");
+const readText = (relativePath) => fs.readFileSync(path.join(root, relativePath), "utf8").replace(/\r\n/g, "\n");
 const readJson = (relativePath) =>
   JSON.parse(readText(relativePath));
 
@@ -91,6 +91,11 @@ const fixture = readText("fixtures/live-x-smoke.md");
 const parsed = shared.parseMarkdown(fixture);
 const counts = shared.segmentCounts(parsed.segments);
 const plan = shared.buildPastePlan(parsed.segments);
+const xArticleCompatibilityParsed = shared.parseMarkdown(
+  "## Supported heading\n\n### Deep heading\n\n#### Deeper heading\n\nInline `code` and **bold** text.",
+  { setTitle: false }
+);
+const xArticleCompatibilityPlan = shared.buildPastePlan(xArticleCompatibilityParsed.segments);
 const blogHtmlFixture = readText("fixtures/blog-import-sample.html");
 const blogImportResult = blogImport.convertBlogHtmlToMarkdown(blogHtmlFixture, {
   url: "https://redman.blog/posts/blog-import-fixture",
@@ -775,6 +780,30 @@ assert.ok(
   "WordPress columns image group should keep separate image fallback Markdown"
 );
 assert.ok(plan.html.includes("__XPOSTER_"), "paste plan should include replacement markers");
+assert.ok(
+  plan.blocks.every((block) =>
+    ["unstyled", "header-one", "header-two", "blockquote", "unordered-list-item", "ordered-list-item"].includes(block.type)
+  ) &&
+    plan.blocks.every((block) => block.inlineStyleRanges.every((range) => range.style !== "Code")) &&
+    !plan.html.includes("<pre><code>"),
+  "paste plans should not send unsupported block or inline-code types to X"
+);
+assert.deepEqual(
+  xArticleCompatibilityPlan.blocks.map((block) => block.type),
+  ["header-two", "header-two", "header-two", "unstyled"],
+  "X paste plan should downgrade third-level and deeper headings to the deepest supported heading"
+);
+assert.deepEqual(
+  xArticleCompatibilityPlan.blocks[3].inlineStyleRanges.map((range) => range.style),
+  ["Bold"],
+  "X paste plan should preserve supported emphasis and drop unsupported inline code styling"
+);
+assert.ok(
+  !xArticleCompatibilityPlan.html.includes("<h3>") &&
+    !xArticleCompatibilityPlan.html.includes("<code>") &&
+    xArticleCompatibilityPlan.html.includes("Inline code and <strong>bold</strong> text."),
+  "X paste HTML should use only editor-supported headings and inline styles"
+);
 assert.ok(
   remoteFallbackPlan.plain.includes("![remote cover](https://images.example.test/path/cover.png)"),
   "failed remote images should remain as Markdown image links"
@@ -1477,6 +1506,18 @@ assert.ok(
     mainWorldText.includes('method: "draftjs"') &&
     mainWorldText.includes("native paste did not fully reach Draft.js; falling back to structured write"),
   "main-world should prefer native paste, verify the initial write, and keep Draft.js structured write as fallback"
+);
+assert.ok(
+  mainWorldText.includes("function draftBlockKey(usedKeys)") &&
+    mainWorldText.includes('slice(2, 7).padEnd(5, "0")') &&
+    mainWorldText.includes("function xArticleBlockType(type)") &&
+    mainWorldText.includes("function xArticleText(value)") &&
+    mainWorldText.includes("function xArticleLinkUrl(value)") &&
+    mainWorldText.includes('Strikethrough: "STRIKETHROUGH"') &&
+    !mainWorldText.includes('Code: "CODE"') &&
+    mainWorldText.includes("EditorState.forceSelection(editorState, selection)") &&
+    mainWorldText.includes("range.collapse(false)"),
+  "main-world should generate server-safe Draft.js blocks and collapse both model and native selections after writing"
 );
 assert.ok(
   mainWorldText.includes("function findVisibleSaveFailureMessage") &&
